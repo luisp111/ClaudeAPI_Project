@@ -24,10 +24,20 @@ To use real Claude: `ant auth login` (Claude Console sign-in) or `export ANTHROP
 | **Effort setting** | `output_config={"effort": "low"}` | Chat doesn't need deep reasoning, so low effort is faster and cheaper. |
 | **Refusal handling + fallback** | `stop_reason == "refusal"`, `fallbacks="default"` | Production apps must handle a declined request gracefully. |
 | **Error handling** | `cli.describe_error` | Friendly messages for bad keys, rate limits, network errors. |
+| **Tool use (function calling)** | `chatbot/tools.py` | Claude *asks* to call `get_quiz_questions` / `record_quiz_score`; our code runs it and returns the result. |
+| **Agent loop** | `ClaudeBackend.reply` | Call model, run requested tools, send results back, repeat until a text answer. Capped at `MAX_TOOL_ROUNDS`. |
+| **Validating model output** | `QuizToolbox._check` | Tool inputs come from the model, so they're checked; bad input returns an error result the model can recover from. |
 | **Testability** | `Backend` protocol, `MockBackend`, fake client | Tests run offline, fast and free, with no real API calls. |
 
+## Try the quiz tool
+```
+you> quiz me on rag
+you> /score
+```
+Topics: llm basics, prompt engineering, rag, tool use, evaluation.
+
 ## Ideas to extend it (good practice tasks for Claude Code)
-1. Save and load conversations to a JSON file.
-2. Add a tool (function calling), e.g. a `quiz_me(topic)` tool.
+1. Save and load conversations (and quiz scores) to a JSON file.
+2. Add your own topics to `QUESTION_BANK`, or load questions from a file.
 3. Add RAG: answer questions from your own notes or documents.
 4. Put a web UI on it (Streamlit or FastAPI).

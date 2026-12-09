@@ -6,7 +6,7 @@ import sys
 
 from .bot import Chatbot, MockBackend, make_backend
 
-HELP = "Commands: /reset (clear memory), /history (turn count), /quit"
+HELP = "Try: quiz me on rag   |   Commands: /score, /reset (clear memory), /history (turn count), /quit"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +31,9 @@ def main(argv: list[str] | None = None) -> int:
         if user == "/reset":
             bot.reset()
             print("(memory cleared)\n")
+            continue
+        if user == "/score":
+            print(bot.toolbox.summary() + "\n")
             continue
         if user == "/history":
             print(f"({bot.turns} turns in memory)\n")

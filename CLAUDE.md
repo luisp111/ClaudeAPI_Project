@@ -5,11 +5,14 @@ A command-line chatbot built on the Claude API (Python `anthropic` SDK).
 Persona: an AI-engineering interview study buddy.
 
 ## Layout
-- `chatbot/bot.py`  - `Chatbot` class (conversation memory) + backends (`ClaudeBackend`, `MockBackend`)
+- `chatbot/bot.py`  - `Chatbot` class (conversation memory) + backends (`ClaudeBackend` with the tool-use loop, `MockBackend`)
+- `chatbot/tools.py` - tool schemas, question bank, `QuizToolbox` that validates and runs tool calls
 - `chatbot/cli.py`  - interactive terminal loop
 - `tests/`          - pytest tests; they use `MockBackend` and never call the real API
 
 ## Rules
 - Model: `claude-opus-5-5`. Do not hard-code API keys; the SDK reads credentials from the environment.
-- Keep the backend interface (`reply(system, messages) -> (text, assistant_content)`) stable so tests keep working.
+- Backend interface: `reply(system, messages, on_text, toolbox) -> (text, new_messages)`; keep it stable so tests keep working.
+- Tool input from the model is untrusted: validate it in `QuizToolbox`, and return errors as `is_error` tool results instead of raising.
+- History trimming must cut only at a typed user message, so a `tool_result` never loses its `tool_use`.
 - Run `python -m pytest -q` after every change; all tests must pass before committing.
