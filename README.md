@@ -4,6 +4,9 @@ A terminal chatbot built on the Claude API, written with Claude Code as practice
 
 ## Run it
 
+Requires **Python 3.10 or newer** (check with `python --version`). On older Python, pip reports
+`No matching distribution found for anthropic>=2.19`, because newer SDK releases need Python 3.10+.
+
 ```bash
 pip install -r requirements.txt
 python -m chatbot.cli          # uses Claude if credentials are found, otherwise mock mode
