@@ -9,6 +9,7 @@ Persona: an AI-engineering interview study buddy.
 - `chatbot/tools.py` - tool schemas, question bank, `QuizToolbox` that validates and runs tool calls
 - `chatbot/cli.py`  - interactive terminal loop
 - `evals/`          - quiz-tool eval: `cases.json` (20 approved cases), `grading.py` (code-based checks), `run_eval.py`
+- `docs/PROJECT_BREAKDOWN.md` - plain-language project guide; update it when features change
 - `tests/`          - pytest tests; they use `MockBackend` / fake clients and never call the real API
 
 ## Rules

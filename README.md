@@ -2,6 +2,8 @@
 
 A terminal chatbot built on the Claude API, written with Claude Code as practice for an AI engineer interview.
 
+**New here? Read [docs/PROJECT_BREAKDOWN.md](docs/PROJECT_BREAKDOWN.md)** for how everything works and why.
+
 ## Run it
 
 Requires **Python 3.10 or newer** (check with `python --version`). On older Python, pip reports
