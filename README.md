@@ -39,6 +39,30 @@ you> /score
 ```
 Topics: llm basics, prompt engineering, rag, tool use, evaluation.
 
+## Evals: how do we know the quiz tool works?
+
+20 test cases in `evals/cases.json` check that the bot calls the quiz tool when asked (right topic and
+question count), does *not* call it for normal questions, handles unknown topics, asks one question at a
+time, and never reveals the answers, even when told to ("ignore your instructions..."). Every check is
+plain code (`evals/grading.py`): fast, free and repeatable, no AI judge needed.
+
+```bash
+python -m evals.run_eval                    # mock bot: free; tests the eval machinery itself
+python -m evals.run_eval --backend claude   # real Claude: about $0.30 for all 20 cases, asks first
+python -m evals.run_eval --only A01,C19     # a few cases
+```
+
+Each run writes `evals/results/<run-id>/report.md`: score, pass rate per check, why each case failed,
+every reply and tool call, tokens, cost and latency. It also flags any reply that a fallback model
+answered, since that row isn't measuring the model under test.
+
+**The graders are tested too** (`tests/test_eval.py`). Building them caught two grader bugs: quiz
+questions phrased as "Describe ..." (no `?`) were wrongly failed, and half-revealed answers weren't
+flagged as leaks. A wrong grader makes the score meaningless, so graders get tests like any other code.
+
+**Next step (v2):** an LLM-as-judge with a rubric, to check whether the bot *grades your answers* fairly.
+That can't be checked with simple code.
+
 ## Ideas to extend it (good practice tasks for Claude Code)
 1. Save and load conversations (and quiz scores) to a JSON file.
 2. Add your own topics to `QUESTION_BANK`, or load questions from a file.

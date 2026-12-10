@@ -53,6 +53,7 @@ class ClaudeBackend:
 
         self.client = client or anthropic.Anthropic()  # reads credentials from the environment
         self.model = model
+        self.usage_log: list[dict] = []  # one entry per API call: which model served it and tokens used
 
     def _call(self, system, messages, on_text, toolbox):
         params = dict(
@@ -71,7 +72,19 @@ class ClaudeBackend:
             for text in stream.text_stream:
                 if on_text:
                     on_text(text)
-            return stream.get_final_message()
+            final = stream.get_final_message()
+        self._log_usage(final)
+        return final
+
+    def _log_usage(self, final) -> None:
+        usage = getattr(final, "usage", None)
+        self.usage_log.append({
+            "model": getattr(final, "model", self.model),
+            "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+            "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+            "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", 0) or 0,
+            "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
+        })
 
     def reply(self, system, messages, on_text=None, toolbox=None):
         convo = list(messages)  # working copy: the request sent each round
