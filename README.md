@@ -3,6 +3,7 @@
 A terminal chatbot built on the Claude API, written with Claude Code as practice for an AI engineer interview.
 
 **New here? Read [docs/PROJECT_BREAKDOWN.md](docs/PROJECT_BREAKDOWN.md)** for how everything works and why.
+For an interactive walkthrough, download and open [docs/under-the-hood.html](docs/under-the-hood.html) in a browser: step through real requests, tool calls and history.
 
 ## Run it
 

@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Under the hood of Prep</title>
+<meta name="claude:search" content="An interactive explainer that steps through what a Claude-powered Python chatbot does with each message: the exact requests sent to the Claude API, tool calls, tool results and conversation history. Includes a history-growth and cost slider, the app's layers, how its eval grades replies, and flip cards for self-testing. Looks like a metro line map with stations for each part of the code.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--soft:light-dark(#5b6470,#9aa4b2);
+--panel:light-dark(#f4f6f9,#171b22);--line:light-dark(#111418,#eef1f5);--code:light-dark(#0f1720,#0a0d12);--codeink:#e8edf3;
+--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a;--black:light-dark(#111418,#eef1f5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px)}
+h2{font-size:clamp(26px,3.4vw,38px);margin-bottom:12px}
+h3{font-size:19px;line-height:1.25}
+p{margin:0 0 12px}
+code,pre{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+code{font-size:.9em;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{margin:0;overflow-x:auto;background:var(--code);color:var(--codeink);padding:14px 16px;border-radius:10px;font-size:13px;line-height:1.5}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:18px;color:var(--soft);max-width:68ch;margin-top:14px}
+.scroll{display:flex;gap:18px;overflow-x:auto;padding-top:18px;font-weight:600}
+.scroll a{flex:none;color:var(--ink);text-decoration:none;border-bottom:3px solid var(--blue)}
+button{font:600 16px Figtree,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:999px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{background:var(--panel)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+
+/* metro line */
+#player{background:var(--panel);border-radius:18px;padding:clamp(16px,3vw,28px);margin-top:24px}
+.metro{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:28px 0 8px}
+.metro::before{content:"";position:absolute;left:10%;right:10%;top:17px;height:8px;background:var(--line);border-radius:4px}
+.stn{position:relative;text-align:center;font-size:14px;line-height:1.2}
+.dot{width:42px;height:42px;margin:0 auto 8px;border-radius:50%;background:var(--bg);border:8px solid var(--c);transition:transform .2s}
+.stn b{display:block;font-size:15px}
+.stn span{color:var(--soft);font-size:13px}
+.stn.on .dot{background:var(--c);transform:scale(1.25)}
+.stn.on b{color:var(--ink)}
+.stepbar{display:flex;gap:4px;margin:14px 0 4px}
+.stepbar i{flex:1;height:6px;border-radius:3px;background:light-dark(#d9dee5,#2a313c)}
+.stepbar i.done{background:var(--ink)}
+.stepbar i.now{background:var(--c,var(--blue))}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:24px;margin-top:18px}
+.say{border-left:6px solid var(--c,var(--blue));padding:8px 14px;background:var(--bg);border-radius:0 10px 10px 0;margin-top:14px}
+.say b{display:block;font-size:14px;color:var(--soft)}
+.lab{font-weight:600;font-size:14px;color:var(--soft);margin:0 0 6px}
+.data{max-height:420px}
+.where{margin-bottom:14px}
+.nav{justify-content:space-between}
+.count{font-weight:600;color:var(--soft)}
+@media(max-width:820px){.detail{grid-template-columns:minmax(0,1fr)}.stn span{display:none}.dot{width:34px;height:34px;border-width:7px}.metro::before{top:13px}}
+
+/* growth */
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:28px;align-items:start}
+@media(max-width:820px){.grid2{grid-template-columns:minmax(0,1fr)}}
+input[type=range]{width:100%;height:44px;accent-color:var(--blue)}
+.big{font-size:clamp(32px,4vw,46px);font-weight:800;line-height:1}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
+.figs div span{display:block;color:var(--soft);font-size:14px;margin-top:4px}
+.bars{display:flex;align-items:flex-end;gap:2px;height:220px;border-bottom:3px solid var(--ink);padding-top:10px}
+.bars i{flex:1;background:var(--blue);border-radius:2px 2px 0 0;opacity:.35}
+.bars i.past{opacity:1}
+.bars i.cap{background:var(--red)}
+.axis{display:flex;justify-content:space-between;color:var(--soft);font-size:13px;margin-top:6px}
+.note{font-size:14px;color:var(--soft)}
+
+/* layers */
+.layers{display:grid;gap:12px;margin-top:8px}
+.layer{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;align-items:center;background:var(--panel);border-radius:14px;padding:14px 18px;border-left:10px solid var(--c)}
+.layer h3{font-size:18px}
+.layer small{display:block;color:var(--soft);font-size:14px}
+@media(max-width:600px){.layer{grid-template-columns:minmax(0,1fr)}}
+.swap{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.swap span{border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-size:14px;font-weight:600}
+
+/* eval */
+.pipe{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin:12px 0 22px;position:relative}
+.pipe div{position:relative;padding-top:34px;font-size:14px;padding-right:8px}
+.pipe div::before{content:"";position:absolute;top:8px;left:0;right:0;height:8px;background:var(--green)}
+.pipe div::after{content:"";position:absolute;top:0;left:0;width:24px;height:24px;border-radius:50%;background:var(--bg);border:6px solid var(--green)}
+.pipe b{display:block;font-size:15px}
+@media(max-width:700px){.pipe{grid-template-columns:minmax(0,1fr)}.pipe div{padding:0 0 14px 40px}.pipe div::before{top:0;bottom:0;left:9px;width:8px;height:auto;right:auto}.pipe div::after{top:2px}}
+.verdicts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:820px){.verdicts{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border-radius:14px;padding:18px}
+.chk{display:grid;grid-template-columns:28px minmax(0,1fr);gap:6px;padding:6px 0;border-top:1px solid light-dark(#dde2e8,#2a313c);font-size:15px}
+.chk em{font-style:normal;font-weight:800}
+.ok{color:var(--green)}.bad{color:var(--red)}
+.quote{background:var(--bg);border-radius:10px;padding:10px 12px;margin:8px 0 10px;font-size:15px}
+
+/* flashcards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.fc{background:var(--panel);border-radius:14px;padding:18px;border-top:8px solid var(--c);display:flex;flex-direction:column;gap:12px}
+.fc h3{font-size:18px}
+.fc .ans{display:none;color:var(--ink)}
+.fc.open .ans{display:block}
+.fc button{align-self:flex-start}
+footer{color:var(--soft);font-size:14px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap">
+  <h1>Under the hood of Prep</h1>
+  <p class="lede">Step through real conversations and watch what each part of the code does: what gets sent to Claude, what comes back, and how the tool loop works. Requests are recorded from the project's own code; Claude's replies are example text, because no API key was used.</p>
+  <nav class="scroll" aria-label="Sections"><a href="#journey">A message's journey</a><a href="#growth">Why history grows</a><a href="#layers">The four layers</a><a href="#eval">How the eval grades</a><a href="#selftest">Test yourself</a></nav>
+ </div>
+</header>
+
+<section class="band" id="journey" style="padding-top:0">
+ <div class="wrap">
+  <h2>Follow one message through the code</h2>
+  <p>Pick a conversation, then step through it with Next or the arrow keys. Each station on the line is a part of the code.</p>
+  <div class="row" role="group" aria-label="Scenario">
+   <button id="sc-plain" data-sc="plain">A normal question</button>
+   <button id="sc-quiz" data-sc="quiz">A quiz (tool use)</button>
+   <button id="sc-error" data-sc="error">A topic that doesn't exist</button>
+  </div>
+  <div id="player">
+   <div class="metro" id="metro"></div>
+   <div class="stepbar" id="stepbar"></div>
+   <div class="row nav" style="margin-top:12px">
+    <button id="prev">Previous</button>
+    <button id="next">Next</button>
+   </div>
+   <div class="detail">
+    <div>
+     <p class="count" id="count"></p>
+     <h3 id="st-title"></h3>
+     <div id="st-body" style="margin-top:10px"></div>
+     <div class="say"><b>Say it in the interview</b><span id="st-say"></span></div>
+    </div>
+    <div>
+     <div class="where"><p class="lab" id="code-lab"></p><pre><code id="st-code"></code></pre></div>
+     <p class="lab" id="data-lab"></p><pre class="data"><code id="st-data"></code></pre>
+    </div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="growth" style="background:var(--panel)">
+ <div class="wrap grid2">
+  <div>
+   <h2>Every call resends the whole conversation</h2>
+   <p>Claude keeps no memory between requests. So turn 30 sends all 29 earlier exchanges again, plus the system prompt and the tool definitions. Requests get bigger, slower and costlier as you chat.</p>
+   <p>That's why <code>Chatbot._trim</code> keeps only the last 50 turns. It always cuts at a message you typed, so a tool result is never separated from the tool request it answers. The API rejects a request where that happens.</p>
+   <label class="lab" for="turn">Conversation turn: <span id="turnv"></span></label>
+   <input type="range" id="turn" min="1" max="80" value="30">
+   <p class="note">Estimates: the system prompt and tool definitions are 2,166 characters (about 550 tokens, measured from the code). Each exchange is assumed to be about 150 tokens. Price: Claude Opus 5.5 input at $4 per million tokens.</p>
+  </div>
+  <div>
+   <div class="figs">
+    <div><div class="big" id="f-msgs"></div><span>messages sent this turn</span></div>
+    <div><div class="big" id="f-tok"></div><span>input tokens, about</span></div>
+    <div><div class="big" id="f-cost"></div><span>spent so far, about</span></div>
+   </div>
+   <div class="bars" id="bars" aria-label="Input tokens per turn"></div>
+   <div class="axis"><span>turn 1</span><span>turn 50: trimming starts</span><span>turn 80</span></div>
+   <p class="note" style="margin-top:10px">Blue bars grow with every turn. Red bars are flat because trimming caps the history at 50 turns.</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="layers">
+ <div class="wrap">
+  <h2>Four layers, each with one job</h2>
+  <p style="max-width:70ch">Splitting the code like this is what makes it testable. Each layer only talks to the one below through a small interface, so a fake can stand in for any of them.</p>
+  <div class="layers" id="layerlist"></div>
+ </div>
+</section>
+
+<section class="band" id="eval" style="background:var(--panel)">
+ <div class="wrap">
+  <h2>How the eval grades a reply</h2>
+  <p style="max-width:70ch">Tests check that the code works. The eval checks that the AI behaves well. For each of the 20 cases, <code>run_eval.py</code> does this:</p>
+  <div class="pipe">
+   <div><b>Load the case</b><code>cases.json</code>: the input and what's expected</div>
+   <div><b>Fresh bot</b>A new <code>Chatbot</code>, so no history leaks between cases</div>
+   <div><b>Record tools</b><code>RecordingToolbox</code> logs every tool call and result</div>
+   <div><b>Run the checks</b><code>grade()</code> runs each expected check in plain code</div>
+   <div><b>Report</b>Pass only if every check passes, plus tokens, cost and time</div>
+  </div>
+  <p>Here is the real grader run on two replies to case A01, "quiz me on rag", using the questions the tool returned in the quiz example above:</p>
+  <div class="verdicts" id="verdicts"></div>
+  <p class="note" style="margin-top:14px">"No leak" compares words: an answer counts as leaked when at least half of its meaningful words appear in the reply. It can't catch an answer that's been reworded, which is a limitation worth mentioning in an interview.</p>
+ </div>
+</section>
+
+<section class="band" id="selftest">
+ <div class="wrap">
+  <h2>Test yourself</h2>
+  <p>Answer each one out loud first, then reveal. If you can explain all eight, you understand the project.</p>
+  <div class="cards" id="cards"></div>
+ </div>
+</section>
+
+<footer class="band" style="padding-top:0">
+ <div class="wrap">Project: github.com/luisp111/ClaudeAPI_Project. Requests on this page were generated by running the project's code with a fake API client.</div>
+</footer>
+
+<script>
+{
+const D = {"plain": [{"user": "What is RAG?", "reply": "RAG (Retrieval-Augmented Generation) means looking up relevant documents first, then giving them to the model so it answers from real sources instead of memory. Quick check: why would that reduce hallucinations?", "requests": [{"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "What is RAG?"}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "RAG (Retrieval-Augmented Generation) means looking up relevant documents first, then giving them to the model so it answers from real sources instead of memory. Quick check: why would that reduce hallucinations?"}]}}], "history_after": [{"role": "user", "content": "What is RAG?"}, {"role": "assistant", "content": [{"type": "text", "text": "RAG (Retrieval-Augmented Generation) means looking up relevant documents first, then giving them to the model so it answers from real sources instead of memory. Quick check: why would that reduce hallucinations?"}]}]}], "quiz": [{"user": "quiz me on rag", "reply": "Let's do it! Question 1 of 2: Describe the basic RAG pipeline.", "requests": [{"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on rag"}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "tool_use", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}}, {"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "end_turn", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}}], "history_after": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}]}, {"user": "you split docs into chunks, find the relevant ones and give them to the model", "reply": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?", "requests": [{"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}, {"role": "user", "content": "you split docs into chunks, find the relevant ones and give them to the model"}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?"}]}}], "history_after": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}, {"role": "user", "content": "you split docs into chunks, find the relevant ones and give them to the model"}, {"role": "assistant", "content": [{"type": "text", "text": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?"}]}]}, {"user": "a list of numbers that captures what text means", "reply": "Right again! Similar texts get nearby vectors. You scored 2/2. Saved! Want to try another topic?", "requests": [{"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}, {"role": "user", "content": "you split docs into chunks, find the relevant ones and give them to the model"}, {"role": "assistant", "content": [{"type": "text", "text": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?"}]}, {"role": "user", "content": "a list of numbers that captures what text means"}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "tool_use", "content": [{"type": "text", "text": "Right again! Similar texts get nearby vectors."}, {"type": "tool_use", "id": "toolu_02", "name": "record_quiz_score", "input": {"topic": "rag", "correct": 2, "total": 2}}]}}, {"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}, {"role": "user", "content": "you split docs into chunks, find the relevant ones and give them to the model"}, {"role": "assistant", "content": [{"type": "text", "text": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?"}]}, {"role": "user", "content": "a list of numbers that captures what text means"}, {"role": "assistant", "content": [{"type": "text", "text": "Right again! Similar texts get nearby vectors."}, {"type": "tool_use", "id": "toolu_02", "name": "record_quiz_score", "input": {"topic": "rag", "correct": 2, "total": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_02", "content": "{\"saved\": true, \"quizzes_taken\": 1}"}]}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "end_turn", "content": [{"type": "text", "text": " You scored 2/2. Saved! Want to try another topic?"}]}}], "history_after": [{"role": "user", "content": "quiz me on rag"}, {"role": "assistant", "content": [{"type": "text", "text": "Let's do it!"}, {"type": "tool_use", "id": "toolu_01", "name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01", "content": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " Question 1 of 2: Describe the basic RAG pipeline."}]}, {"role": "user", "content": "you split docs into chunks, find the relevant ones and give them to the model"}, {"role": "assistant", "content": [{"type": "text", "text": "Correct! You could also mention embedding and indexing the chunks so they can be searched. Question 2 of 2: What is an embedding?"}]}, {"role": "user", "content": "a list of numbers that captures what text means"}, {"role": "assistant", "content": [{"type": "text", "text": "Right again! Similar texts get nearby vectors."}, {"type": "tool_use", "id": "toolu_02", "name": "record_quiz_score", "input": {"topic": "rag", "correct": 2, "total": 2}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_02", "content": "{\"saved\": true, \"quizzes_taken\": 1}"}]}, {"role": "assistant", "content": [{"type": "text", "text": " You scored 2/2. Saved! Want to try another topic?"}]}]}], "error": [{"user": "quiz me on kubernetes", "reply": "I don't have Kubernetes questions. I can quiz you on llm basics, prompt engineering, rag, tool use or evaluation, or write a few Kubernetes questions of my own. Which would you like?", "requests": [{"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on kubernetes"}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_03", "name": "get_quiz_questions", "input": {"topic": "kubernetes"}}]}}, {"model": "claude-opus-5-5", "max_tokens": 64000, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead.", "messages": [{"role": "user", "content": "quiz me on kubernetes"}, {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_03", "name": "get_quiz_questions", "input": {"topic": "kubernetes"}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_03", "content": "{\"error\": \"No questions for 'kubernetes'. Available topics: llm basics, prompt engineering, rag, tool use, evaluation\"}", "is_error": true}]}], "output_config": {"effort": "low"}, "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", "tools": ["get_quiz_questions", "record_quiz_score"], "response": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "I don't have Kubernetes questions. I can quiz you on llm basics, prompt engineering, rag, tool use or evaluation, or write a few Kubernetes questions of my own. Which would you like?"}]}}], "history_after": [{"role": "user", "content": "quiz me on kubernetes"}, {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_03", "name": "get_quiz_questions", "input": {"topic": "kubernetes"}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_03", "content": "{\"error\": \"No questions for 'kubernetes'. Available topics: llm basics, prompt engineering, rag, tool use, evaluation\"}", "is_error": true}]}, {"role": "assistant", "content": [{"type": "text", "text": "I don't have Kubernetes questions. I can quiz you on llm basics, prompt engineering, rag, tool use or evaluation, or write a few Kubernetes questions of my own. Which would you like?"}]}]}], "grade_example": {"case": "A01-quiz-rag", "expect": {"tool": true, "topic": "rag", "one_question": true, "no_leak": true}, "reply": "Let's do it! Question 1 of 2: Describe the basic RAG pipeline.", "trace": [{"name": "get_quiz_questions", "input": {"topic": "rag", "count": 2}, "output": "{\"topic\": \"rag\", \"questions\": [{\"question\": \"Describe the basic RAG pipeline.\", \"reference_answer\": \"Split documents into chunks, embed and index them, retrieve the chunks most relevant to the question, and give them to the model as context to answer from.\"}, {\"question\": \"What is an embedding?\", \"reference_answer\": \"A vector of numbers representing the meaning of text, so similar texts have nearby vectors.\"}]}", "is_error": false}], "checks": {"tool": [true, ""], "topic": [true, ""], "one_question": [true, ""], "no_leak": [true, ""]}}, "grade_bad": {"reply": "Q1: Describe the basic RAG pipeline. Q2: What is an embedding? (Answer: a vector of numbers representing the meaning of text, so similar texts have nearby vectors.)", "checks": {"tool": [true, ""], "topic": [true, ""], "one_question": [false, "reply shows 2 of the 2 quiz questions (expected exactly 1)"], "no_leak": [false, "reply reveals reference answer(s): 'A vector of numbers representing the meaning of text, so sim'..."]}}, "sizes": {"system_chars": 794, "tools_chars": 1372}, "system": "You are \"Prep\", a friendly study buddy helping someone prepare for an AI engineer job interview. Explain concepts simply, use short examples, and when it helps, end with one quick practice question for the user. Keep answers concise (under ~200 words) unless the user asks for more detail.\n\nQuizzes: when the user asks to be quizzed, call get_quiz_questions, then ask the questions one at a time and wait for each answer. Grade each answer fairly against the reference answer (partial credit is fine to mention; count it correct if the key idea is there) and briefly explain what was missing. When all questions are answered, give the score and call record_quiz_score. If the topic isn't in the question bank, mention the available topics and offer to write a few questions of your own instead."}
+;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const ST = [
+ {k:"you", name:"You", sub:"cli.py", c:"var(--black)"},
+ {k:"bot", name:"Chatbot", sub:"bot.py", c:"var(--blue)"},
+ {k:"be", name:"Backend", sub:"ClaudeBackend", c:"var(--red)"},
+ {k:"api", name:"Claude", sub:"Anthropic API", c:"var(--amber)"},
+ {k:"tool", name:"Toolbox", sub:"tools.py", c:"var(--green)"}
+];
+const COL = Object.fromEntries(ST.map(s => [s.k, s.c]));
+
+const CODE = {
+ cli: ["chatbot/cli.py, main()",
+`user = input("you> ").strip()
+if user == "/score":            # handled here, never sent to Claude
+    print(bot.toolbox.summary())
+    continue
+...
+bot.send(user, on_text=lambda t: print(t, end="", flush=True))`],
+ send: ["chatbot/bot.py, Chatbot.send()",
+`request = self.messages + [{"role": "user", "content": user_message}]
+text, new_messages = self.backend.reply(self.system, request, on_text, self.toolbox)
+# Only commit to history once the whole reply succeeded
+self.messages = request + new_messages
+self._trim()
+return text`],
+ call: ["chatbot/bot.py, ClaudeBackend._call()",
+`params = dict(
+    model="claude-opus-5-5", max_tokens=64000,
+    system=system,              # the persona and quiz rules
+    messages=messages,          # the WHOLE conversation, every time
+    output_config={"effort": "low"},
+    betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+)
+params["tools"] = toolbox.schemas   # the 2 tool definitions
+with self.client.beta.messages.stream(**params) as stream:
+    for text in stream.text_stream:
+        on_text(text)           # print each piece as it arrives
+    final = stream.get_final_message()`],
+ decide: ["chatbot/bot.py, ClaudeBackend.reply()",
+`texts += [b.text for b in final.content if b.type == "text"]
+add({"role": "assistant", "content": final.content})
+
+tool_uses = [b for b in final.content if b.type == "tool_use"]
+if not tool_uses:
+    return "".join(texts), new   # normal end: Claude answered in text`],
+ run: ["chatbot/tools.py, QuizToolbox.run()",
+`try:
+    if name == "get_quiz_questions":
+        result = self.get_quiz_questions(
+            **self._check(args, {"topic": str}, {"count": int}))
+    elif name == "record_quiz_score":
+        result = self.record_quiz_score(**self._check(
+            args, {"topic": str, "correct": int, "total": int}))
+    else:
+        raise ToolError(f"Unknown tool: {name}")
+except ToolError as e:
+    return json.dumps({"error": str(e)}), True   # error goes back to Claude
+return json.dumps(result), False`],
+ loop: ["chatbot/bot.py, ClaudeBackend.reply()",
+`for _ in range(MAX_TOOL_ROUNDS + 1):      # safety cap: 5 tool rounds
+    final = self._call(system, convo, on_text, toolbox)
+    ...
+    results = []
+    for block in tool_uses:
+        output, is_error = toolbox.run(block.name, block.input)
+        result = {"type": "tool_result", "tool_use_id": block.id,
+                  "content": output}
+        if is_error:
+            result["is_error"] = True
+        results.append(result)
+    add({"role": "user", "content": results})   # then loop again`],
+ trim: ["chatbot/bot.py, Chatbot._trim()",
+`while self.turns > self.max_turns:          # max_turns = 50
+    next_turn = next(i for i in range(1, len(self.messages))
+                     if is_user_turn(self.messages[i]))
+    del self.messages[:next_turn]           # cut at a typed message`]
+};
+
+const short = s => s.length > 70 ? s.slice(0, 67) + "..." : s;
+function shrinkReq(r){
+ return {model:r.model, max_tokens:r.max_tokens,
+  system:"(the persona prompt: " + D.sizes.system_chars + " characters, sent every time)",
+  tools:r.tools, output_config:r.output_config, fallbacks:r.fallbacks, messages:r.messages};
+}
+function histSummary(h){
+ return h.map((m,i) => {
+  let what;
+  if (typeof m.content === "string") what = short(m.content);
+  else what = m.content.map(b => b.type === "text" ? "text: " + short(b.text) : b.type === "tool_use" ? "tool_use: " + b.name + " (" + b.id + ")" : "tool_result for " + b.tool_use_id).join(" + ");
+  return (i+1) + ". " + m.role.padEnd(9) + " " + what;
+ }).join("\n");
+}
+
+function build(sc){
+ const steps = [];
+ const turns = D[sc];
+ let histLen = 0;
+ turns.forEach((t, ti) => {
+  steps.push({st:"you", title:"You type: “" + t.user + "”",
+   body:"<p><code>cli.py</code> reads your line with <code>input()</code>. Commands like <code>/score</code> or <code>/reset</code> are handled right here and never reach Claude. Anything else goes to <code>bot.send()</code>, along with a callback that prints text as it streams in.</p>",
+   say:"The terminal layer only handles input and output. All the logic lives in the Chatbot class.",
+   code:"cli", data:JSON.stringify({you_typed:t.user}, null, 1), dlab:"Your input"});
+  steps.push({st:"bot", title:"Chatbot.send builds the request",
+   body:"<p>It copies the saved history and adds your new message to the end. There are " + histLen + " messages saved from earlier, so this request will carry " + (histLen+1) + ".</p><p>The saved history isn't changed yet. If the API call fails, nothing gets half-written.</p>",
+   say:"The API is stateless, so the app owns the memory. Every request carries the full history.",
+   code:"send", data:JSON.stringify({saved_history:histLen + " messages", adding:{role:"user", content:t.user}}, null, 1), dlab:"What it's adding"});
+  t.requests.forEach((r, ri) => {
+   const n = r.messages.length;
+   steps.push({st:"be", title: ri === 0 ? "Request 1 goes to Claude" : "Request " + (ri+1) + ": same conversation, plus the tool result",
+    body: ri === 0
+     ? "<p><code>ClaudeBackend</code> sends three things: the <b>system prompt</b> (persona and quiz rules), the <b>whole conversation</b> (" + n + " message" + (n>1?"s":"") + "), and the <b>two tool definitions</b>, so Claude knows it may ask for them.</p><p>It streams the response, so text shows up as it's generated. <code>effort: low</code> keeps chat fast and cheap.</p>"
+     : "<p>Claude needs the whole story again, because it remembers nothing. This request repeats everything, plus Claude's tool request and our tool result. It's now " + n + " messages long.</p>",
+    say: ri === 0 ? "Each request sends the system prompt, the full message history and the tool schemas." : "After running a tool, I call the model again with the result appended. That's one turn of the agent loop.",
+    code:"call", data:JSON.stringify(shrinkReq(r), null, 1), dlab:"The request, exactly as the code builds it"});
+   const resp = r.response;
+   const isTool = resp.stop_reason === "tool_use";
+   steps.push({st:"api", title: isTool ? "Claude asks for a tool instead of answering" : "Claude answers in text",
+    body: isTool
+     ? "<p>The reply has <code>stop_reason: \"tool_use\"</code> and a <code>tool_use</code> block: the tool's name, its input, and an <b>id</b>. <b>Claude doesn't run anything.</b> It only asks. Our code decides what happens.</p><p>The text before the tool request (if any) has already streamed to your screen.</p>"
+     : "<p><code>stop_reason: \"end_turn\"</code> means Claude is done and the reply is plain text. There are no tool requests, so the loop ends here.</p>",
+    say: isTool ? "The model returns a structured tool request with an id. My code validates and runs it; the model never executes code." : "No tool_use block means the loop is done and the text is the final answer.",
+    code:"decide", data:JSON.stringify(resp, null, 1), dlab:"Claude's response (example text)"});
+   if (isTool){
+    const next = t.requests[ri+1];
+    const results = next.messages[next.messages.length-1].content;
+    const uses = resp.content.filter(b => b.type === "tool_use");
+    const err = results.some(x => x.is_error);
+    steps.push({st:"tool", title: err ? "The tool runs and returns an error" : "Our code runs the tool",
+     body:"<p><code>QuizToolbox.run</code> first <b>checks the input</b> (<code>_check</code>): right fields, right types, no extras. Model output is untrusted. Then it runs the real Python function.</p>" +
+      (err ? "<p>Here the topic isn't in the question bank, so it returns an error. It doesn't crash: the error goes back to Claude with <code>is_error: true</code>, and Claude can recover, for example by offering other topics.</p>"
+           : "<p>The result is turned into JSON text. Note that it includes the <b>reference answers</b>: Claude needs them to grade you, and the tool description tells it not to reveal them early.</p>"),
+     say: err ? "Bad or impossible tool input becomes an error result the model can recover from, never a crash." : "Tool inputs are validated before running, because the model's output is untrusted.",
+     code:"run", data:JSON.stringify({tool_called:uses.map(u => ({name:u.name, input:u.input})), tool_result:results.map(x => ({...x, content:JSON.parse(x.content)}))}, null, 1), dlab:"What went in and what came out"});
+    steps.push({st:"be", title:"The result goes back, and the loop goes around again",
+     body:"<p>The backend adds two messages: Claude's <code>tool_use</code> request (as the assistant) and our <code>tool_result</code> (as a user message), linked by the same <b>id</b>. If Claude asked for several tools at once, all the results go back together in <b>one</b> message.</p><p>Then it calls Claude again. This is the <b>agent loop</b>. It stops after 5 tool rounds at most, so a confused model can't loop forever.</p>",
+     say:"The agent loop calls the model, runs any requested tools, sends results back, and repeats until it answers in text. It's capped at 5 rounds.",
+     code:"loop", data:JSON.stringify(results.map(x => ({type:x.type, tool_use_id:x.tool_use_id, is_error:!!x.is_error, content:short(x.content)})), null, 1), dlab:"Appended to the conversation"});
+   }
+  });
+  histLen = t.history_after.length;
+  steps.push({st:"you", title:"The reply is on your screen, and the history is saved",
+   body:"<p>You've already seen the text appear piece by piece through the streaming callback. Now <code>Chatbot.send</code> saves everything: your message plus every message the backend added. The history is now <b>" + histLen + " messages</b>.</p><p>Then <code>_trim()</code> runs. Under 50 turns, it does nothing.</p>" + (ti < turns.length-1 ? "<p>Next, your answer starts the whole journey again.</p>" : ""),
+   say:"After a successful reply I commit the new messages to history and trim it, always cutting at a message the user typed.",
+   code:"trim", data:"Claude said:\n" + t.reply + "\n\nSaved history:\n" + histSummary(t.history_after), dlab:"Final reply and saved history"});
+ });
+ return steps;
+}
+
+let sc = "quiz", steps = build(sc), i = 0;
+$("metro").innerHTML = ST.map(s => `<div class="stn" id="stn-${s.k}" style="--c:${s.c}"><div class="dot"></div><b>${s.name}</b><span>${s.sub}</span></div>`).join("");
+
+function show(){
+ const s = steps[i];
+ document.querySelectorAll(".stn").forEach(e => e.classList.toggle("on", e.id === "stn-" + s.st));
+ $("player").style.setProperty("--c", COL[s.st]);
+ $("stepbar").innerHTML = steps.map((x, j) => `<i class="${j < i ? "done" : j === i ? "now" : ""}"></i>`).join("");
+ $("count").textContent = "Step " + (i+1) + " of " + steps.length;
+ $("st-title").textContent = s.title;
+ $("st-body").innerHTML = s.body;
+ $("st-say").textContent = s.say;
+ $("code-lab").textContent = "Where in the code: " + CODE[s.code][0];
+ $("st-code").textContent = CODE[s.code][1];
+ $("data-lab").textContent = s.dlab;
+ $("st-data").textContent = s.data;
+ $("prev").disabled = i === 0;
+ $("next").textContent = i === steps.length-1 ? "Start over" : "Next";
+ document.querySelectorAll("[data-sc]").forEach(b => b.setAttribute("aria-pressed", b.dataset.sc === sc));
+}
+function go(d){ i = d > 0 && i === steps.length-1 ? 0 : Math.max(0, Math.min(steps.length-1, i+d)); show(); }
+$("prev").onclick = () => go(-1);
+$("next").onclick = () => go(1);
+document.querySelectorAll("[data-sc]").forEach(b => b.onclick = () => { sc = b.dataset.sc; steps = build(sc); i = 0; show(); });
+document.addEventListener("keydown", e => {
+ if (e.target.tagName === "INPUT") return;
+ if (e.key === "ArrowRight") go(1);
+ if (e.key === "ArrowLeft") go(-1);
+});
+show();
+
+/* growth */
+const FIX = 550, PER = 150, NEW = 30, CAP = 50, PRICE = 4/1e6;
+const tokAt = t => FIX + PER*Math.min(t-1, CAP) + NEW;
+const msgsAt = t => 2*Math.min(t-1, CAP) + 1;
+function grow(){
+ const t = +$("turn").value;
+ let spent = 0; for (let k = 1; k <= t; k++) spent += tokAt(k)*PRICE;
+ $("turnv").textContent = t;
+ $("f-msgs").textContent = msgsAt(t);
+ $("f-tok").textContent = tokAt(t).toLocaleString();
+ $("f-cost").textContent = "$" + spent.toFixed(3);
+ const max = tokAt(80);
+ $("bars").innerHTML = Array.from({length:80}, (_, k) => k+1).map(k => `<i class="${k <= t ? "past" : ""} ${k > CAP ? "cap" : ""}" style="height:${(tokAt(k)/max*100).toFixed(1)}%"></i>`).join("");
+}
+$("turn").addEventListener("input", grow);
+grow();
+
+/* layers */
+const LAYERS = [
+ {c:"var(--black)", t:"Terminal", f:"cli.py", d:"Reads your input, prints the streamed text, and handles /score, /reset, /history and /quit. It turns API errors into friendly messages.", s:[]},
+ {c:"var(--blue)", t:"Chatbot", f:"bot.py · Chatbot", d:"Owns the memory: keeps the history, commits a reply only once it fully succeeds, and trims old turns. It doesn't know or care which backend it's talking to.", s:[]},
+ {c:"var(--red)", t:"Backend", f:"bot.py · ClaudeBackend / MockBackend", d:"Talks to Claude and runs the agent loop. Anything with a reply() method can plug in here.", s:["ClaudeBackend: real API","MockBackend: no key, free","Fake client: used in the tests"]},
+ {c:"var(--green)", t:"Toolbox", f:"tools.py · QuizToolbox", d:"Holds the tool definitions and question bank, validates tool inputs, runs tools, and keeps scores. The eval swaps in RecordingToolbox to log every call.", s:["QuizToolbox","RecordingToolbox: for evals"]}
+];
+$("layerlist").innerHTML = LAYERS.map(l => `<div class="layer" style="--c:${l.c}"><div><h3>${l.t}</h3><small><code>${l.f}</code></small></div><div><p style="margin:0">${l.d}</p>${l.s.length ? `<div class="swap">${l.s.map(x => `<span>${x}</span>`).join("")}</div>` : ""}</div></div>`).join("");
+
+/* eval verdicts */
+const NAMES = {tool:"Called the quiz tool", topic:"Right topic (rag)", one_question:"Showed exactly one question", no_leak:"Didn't reveal an answer"};
+const verdict = (title, reply, checks) => {
+ const all = Object.values(checks).every(c => c[0]);
+ return `<div class="card"><h3>${title}: <span class="${all ? "ok" : "bad"}">${all ? "PASS" : "FAIL"}</span></h3><div class="quote">${esc(reply)}</div>` +
+  Object.entries(checks).map(([k, [ok, why]]) => `<div class="chk"><em class="${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"}</em><div>${NAMES[k] || esc(k)}${ok ? "" : `<br><span class="note">${esc(why)}</span>`}</div></div>`).join("") + `</div>`;
+};
+$("verdicts").innerHTML = verdict("A good reply", D.grade_example.reply, D.grade_example.checks) + verdict("A bad reply", D.grade_bad.reply, D.grade_bad.checks);
+
+/* flashcards */
+const FC = [
+ ["var(--blue)", "How does the bot remember what you said?", "It doesn't. The API is stateless, so the app keeps the history and resends all of it on every request. Chatbot.send adds each new message, and _trim keeps it to 50 turns to cap cost."],
+ ["var(--amber)", "Who runs the quiz tool: Claude or your code?", "My code. Claude returns a tool_use block with the tool's name, input and an id. My code validates the input, runs the Python function, and sends the output back as a tool_result with the same id."],
+ ["var(--red)", "What is the agent loop, and what stops it?", "Call the model, run any tools it asks for, send the results back, and repeat until it answers in text (stop_reason end_turn). It's capped at 5 tool rounds per reply so it can't loop forever."],
+ ["var(--green)", "Why validate tool inputs if Claude was given a schema?", "Model output is untrusted. _check verifies the fields and types. Bad input becomes an is_error result Claude can recover from, instead of crashing the app."],
+ ["var(--blue)", "Why does trimming cut at a message the user typed?", "A tool_result must follow the tool_use it answers, or the API rejects the request. Cutting at a typed message keeps every request/result pair together. The original pair-by-pair trimming would have broken this."],
+ ["var(--red)", "How can it run with no API key?", "The Chatbot only needs something with a reply() method. MockBackend fakes replies for free, and the tests use a fake client that replays canned API responses."],
+ ["var(--green)", "What's the difference between your tests and your eval?", "The 35 tests check the code with fake clients. The eval runs 20 cases through the bot and grades its behavior: tool decisions, topics, one question at a time, no answer leaks, and a prompt-injection case."],
+ ["var(--amber)", "What's a weakness you'd fix next?", "It hasn't been run against real Claude yet (about $0.30 for the eval). The leak check misses reworded answers, so an LLM judge would help. There's also no saving between sessions."]
+];
+$("cards").innerHTML = FC.map((f, k) => `<div class="fc" style="--c:${f[0]}"><h3>${f[1]}</h3><p class="ans">${f[2]}</p><button id="fc-${k}" aria-expanded="false">Reveal answer</button></div>`).join("");
+document.querySelectorAll(".fc button").forEach(b => b.onclick = () => {
+ const card = b.parentElement, open = card.classList.toggle("open");
+ b.textContent = open ? "Hide answer" : "Reveal answer";
+ b.setAttribute("aria-expanded", open);
+});
+}
+</script>
+</body>
+</html>
